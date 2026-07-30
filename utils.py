@@ -97,6 +97,23 @@ def write_audio_tags(file_path, genre, energy, vibe, party):
     return current_file_path
 
 
+def sanitize_folder_name(name):
+    clean = name.split('---')[-1]
+    return "".join([c for c in clean if c.isalnum() or c in (' ', '-', '_')]).strip()
+
+
+def read_genre_tag(file_path):
+    """Reads the TCON (genre) tag directly off a file, no audio analysis.
+    Returns None if the file has no tags or no genre set."""
+    audio_file = File(file_path)
+    if audio_file is None or audio_file.tags is None:
+        return None
+    tcon = audio_file.tags.get("TCON")
+    if tcon is None or not tcon.text:
+        return None
+    return str(tcon.text[0]).strip()
+
+
 def convert_wav_to_aiff(file_path):
     """
     Converts a WAV to AIFF using afconvert (macOS built-in).

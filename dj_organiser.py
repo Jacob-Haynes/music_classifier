@@ -8,7 +8,7 @@ import essentia
 import essentia.standard as es
 from mutagen import File
 from multiprocessing import Pool
-from utils import analyze_moods, tags_are_valid, write_audio_tags, download_with_progress
+from utils import analyze_moods, sanitize_folder_name, tags_are_valid, write_audio_tags, download_with_progress
 
 essentia.log.warningActive = False
 essentia.log.infoActive = False
@@ -99,11 +99,6 @@ def ensure_models_exist():
         if not os.path.exists(filepath):
             print(f"Downloading {os.path.basename(filepath)}...")
             download_with_progress(url, filepath)
-
-
-def sanitize_folder_name(name):
-    clean = name.split('---')[-1]
-    return "".join([c for c in clean if c.isalnum() or c in (' ', '-', '_')]).strip()
 
 
 if __name__ == "__main__":

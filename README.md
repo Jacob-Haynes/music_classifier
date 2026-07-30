@@ -31,12 +31,17 @@ For updating tags on an already organized library without moving files. Uses the
   - `COMM` (Comment): Vibe label and party score (`PEAK | P: x.xx`).
 
 ### 4. `utils.py`
-Shared helpers used by all three scripts: `get_vibe()`, `tags_are_valid()`, `analyze_moods()`, `write_audio_tags()`, `convert_wav_to_aiff()`, and `download_with_progress()`. Not run directly.
+Shared helpers used by all scripts: `get_vibe()`, `tags_are_valid()`, `analyze_moods()`, `write_audio_tags()`, `sanitize_folder_name()`, `read_genre_tag()`, `convert_wav_to_aiff()`, and `download_with_progress()`. Not run directly.
 
 ### 3. `tag_repair.py`
 Scans an already organized library and re-tags only tracks whose comment tag doesn't match the expected `VIBE | D: x.xx` format. Useful for fixing tracks tagged by an older version of the scripts without re-processing everything.
 - **Workflow:** Scan -> Check tag format -> Re-tag if malformed.
 - **Tags Updated:** Same as `tag_only.py`, only on tracks that need it.
+
+### 5. `resort_by_tag.py`
+For when you've manually corrected a genre in Rekordbox (which writes back to the file's `TCON` tag) and just want the folder to match — no AI, no re-classification, no audio analysis at all. Reads each track's current genre tag directly and moves it into the matching folder if it's not already there.
+- **Workflow:** Scan -> Read `TCON` tag -> Compare to current folder -> Confirm Move.
+- Tracks with no genre tag are listed separately and left alone.
 
 ## Installation
 
@@ -86,6 +91,11 @@ python tag_only.py
 ### Fix tracks with malformed tags only
 ```bash
 python tag_repair.py
+```
+
+### Move tracks whose folder no longer matches their (manually-edited) genre tag
+```bash
+python resort_by_tag.py
 ```
 
 ## How It Works
