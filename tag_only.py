@@ -2,13 +2,10 @@ import os
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 os.environ['GLOG_minloglevel'] = '3'
 import sys
-import numpy as np
 import essentia
 import essentia.standard as es
-from mutagen.id3 import TCON, TIT3, COMM
-from mutagen import File
 from multiprocessing import Pool
-from utils import get_vibe, convert_wav_to_aiff
+from utils import analyze_moods, write_audio_tags
 
 essentia.log.warningActive = False
 essentia.log.infoActive = False
@@ -47,7 +44,6 @@ def init_worker():
 
 
 def patch_tags(file_path):
-    wav_to_delete = None
     try:
         worker_models['loader'].configure(filename=file_path, sampleRate=16000)
         audio = worker_models['loader']()
@@ -57,36 +53,9 @@ def patch_tags(file_path):
         current_genre = os.path.basename(os.path.dirname(file_path))
 
         activations = worker_models['embeddings'](audio)
-        party = float(np.mean(worker_models['mood_party'](activations), axis=0)[1])
-        aggressive = float(np.mean(worker_models['mood_aggressive'](activations), axis=0)[0])
-        relaxed = float(np.mean(worker_models['mood_relaxed'](activations), axis=0)[1])
-        vibe = get_vibe(party, aggressive, relaxed)
+        party, aggressive, relaxed, vibe = analyze_moods(worker_models, activations)
 
-        current_file_path = file_path
-        if file_path.lower().endswith('.wav'):
-            converted = convert_wav_to_aiff(file_path)
-            if converted != file_path:
-                current_file_path = converted
-                wav_to_delete = file_path
-
-        audio = File(current_file_path)
-        if audio is None:
-            return {"filename": os.path.basename(current_file_path), "status": "error", "error": "Not a supported audio file"}
-
-        if audio.tags is None:
-            audio.add_tags()
-
-        for key in list(audio.tags.keys()):
-            if key.startswith("TIT1") or key.startswith("TIT3") or key.startswith("COMM"):
-                del audio.tags[key]
-
-        audio.tags["TCON"] = TCON(encoding=3, text=[current_genre])
-        audio.tags["TIT3"] = TIT3(encoding=3, text=[f"E: {energy:.2f}"])
-        audio.tags["COMM::eng"] = COMM(encoding=3, lang='eng', desc='', text=[f"{vibe} | P: {party:.2f}"])
-        audio.save(v2_version=3)
-
-        if wav_to_delete:
-            os.remove(wav_to_delete)
+        current_file_path = write_audio_tags(file_path, current_genre, energy, vibe, party)
 
         return {
             "filename": os.path.basename(current_file_path),

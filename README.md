@@ -14,7 +14,9 @@ An AI-powered music organization toolset designed for DJs. This project uses mac
 
 ### 1. `dj_organiser.py`
 The primary tool for scanning an unsorted library, predicting genres, tagging files, and optionally moving them into organized folders.
-- **Workflow:** Scan -> Analyze -> Tag -> Confirm Move.
+- **Workflow:** Scan -> Skip already-tagged -> Analyze -> Tag -> Confirm Move.
+- Tracks already carrying a valid `TIT3`/`COMM` pair from a previous run are skipped automatically, so re-running on a growing folder doesn't reprocess everything from scratch.
+- Any track whose genre prediction confidence falls below `LOW_CONFIDENCE_THRESHOLD` (default `0.25`) is called out in a summary at the end of the run, so you can manually double-check where it got filed.
 - **Tags Updated:**
   - `TCON` (Genre): Predicted sub-genre.
   - `TIT3` (Subtitle): Energy score (`E: x.x`).
@@ -29,7 +31,7 @@ For updating tags on an already organized library without moving files. Uses the
   - `COMM` (Comment): Vibe label and party score (`PEAK | P: x.xx`).
 
 ### 4. `utils.py`
-Shared helpers used by all three scripts: `get_vibe()`, `convert_wav_to_aiff()`, and `download_with_progress()`. Not run directly.
+Shared helpers used by all three scripts: `get_vibe()`, `tags_are_valid()`, `analyze_moods()`, `write_audio_tags()`, `convert_wav_to_aiff()`, and `download_with_progress()`. Not run directly.
 
 ### 3. `tag_repair.py`
 Scans an already organized library and re-tags only tracks whose comment tag doesn't match the expected `VIBE | D: x.xx` format. Useful for fixing tracks tagged by an older version of the scripts without re-processing everything.
@@ -98,7 +100,7 @@ python tag_repair.py
 | Vibe | Mood Profile |
 |---|---|
 | PEAK | Party high (> 0.6) + Aggressive high (> 0.5) |
-| HARD | Aggressive high (> 0.5) + Party low (≤ 0.4) |
+| HARD | Aggressive high (> 0.5), party ≤ 0.6 (anything not already PEAK) |
 | FLOOR | Party high (> 0.6) + Aggressive low |
 | HYPNOTIC | Relaxed high (> 0.5) + Party moderate (> 0.3) |
 | LATE | Relaxed high (> 0.5) + Party low |

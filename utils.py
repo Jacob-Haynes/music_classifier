@@ -1,12 +1,20 @@
 import os
+import re
 import subprocess
 import urllib.request
+
+import numpy as np
+from mutagen import File
+from mutagen.id3 import TCON, COMM, TIT3
+
+VALID_COMM_PATTERN = re.compile(r'^(PEAK|HARD|FLOOR|HYPNOTIC|LATE|DRIVE) \| P: \d+\.\d{2}$')
+VALID_TIT3_PATTERN = re.compile(r'^E: \d+\.\d{2}$')
 
 
 def get_vibe(party, aggressive, relaxed):
     if party > 0.6 and aggressive > 0.5:
         return "PEAK"
-    elif aggressive > 0.5 and party <= 0.4:
+    elif aggressive > 0.5:
         return "HARD"
     elif party > 0.6:
         return "FLOOR"
@@ -16,6 +24,77 @@ def get_vibe(party, aggressive, relaxed):
         return "LATE"
     else:
         return "DRIVE"
+
+
+def tags_are_valid(audio_file):
+    """True if audio_file's COMM/TIT3 tags already match our own output format —
+    i.e. this track was already tagged by one of these scripts, not by anything
+    else (Beatport, Traxsource, a DAW, etc.), which would never match the pattern."""
+    if audio_file is None or audio_file.tags is None:
+        return False
+    comm = audio_file.tags.get("COMM::eng")
+    tit3 = audio_file.tags.get("TIT3")
+    if comm is None or tit3 is None:
+        return False
+    return bool(
+        VALID_COMM_PATTERN.match(str(comm.text[0]).strip()) and
+        VALID_TIT3_PATTERN.match(str(tit3.text[0]).strip())
+    )
+
+
+def analyze_moods(mood_models, activations):
+    """Runs the three mood classifier heads on shared EffNet embeddings.
+
+    mood_models: dict with 'mood_party', 'mood_aggressive', 'mood_relaxed' keys
+    holding Essentia TensorflowPredict2D instances.
+
+    Returns (party, aggressive, relaxed, vibe).
+    """
+    # mood_party and mood_relaxed use class ordering [non_X, X] — index 1 is the
+    # positive class. mood_aggressive uses the opposite ordering [aggressive,
+    # not_aggressive] — index 0 is the positive class. Mixing these up inverts
+    # the aggressive score (see commit d6cec1a).
+    party = float(np.mean(mood_models['mood_party'](activations), axis=0)[1])
+    aggressive = float(np.mean(mood_models['mood_aggressive'](activations), axis=0)[0])
+    relaxed = float(np.mean(mood_models['mood_relaxed'](activations), axis=0)[1])
+    vibe = get_vibe(party, aggressive, relaxed)
+    return party, aggressive, relaxed, vibe
+
+
+def write_audio_tags(file_path, genre, energy, vibe, party):
+    """Handles WAV->AIFF conversion (if needed), tag clearing/writing, and save.
+
+    Returns the final file path (post-conversion, if applicable) on success.
+    Raises ValueError if the file isn't a supported audio format.
+    """
+    wav_to_delete = None
+    current_file_path = file_path
+    if file_path.lower().endswith('.wav'):
+        converted = convert_wav_to_aiff(file_path)
+        if converted != file_path:
+            current_file_path = converted
+            wav_to_delete = file_path
+
+    audio_file = File(current_file_path)
+    if audio_file is None:
+        raise ValueError("Not a supported audio file")
+
+    if audio_file.tags is None:
+        audio_file.add_tags()
+
+    for key in list(audio_file.tags.keys()):
+        if key.startswith("TIT1") or key.startswith("TIT3") or key.startswith("COMM"):
+            del audio_file.tags[key]
+
+    audio_file.tags["TCON"] = TCON(encoding=3, text=[genre])
+    audio_file.tags["TIT3"] = TIT3(encoding=3, text=[f"E: {energy:.2f}"])
+    audio_file.tags["COMM::eng"] = COMM(encoding=3, lang='eng', desc='', text=[f"{vibe} | P: {party:.2f}"])
+    audio_file.save(v2_version=3)
+
+    if wav_to_delete:
+        os.remove(wav_to_delete)
+
+    return current_file_path
 
 
 def convert_wav_to_aiff(file_path):

@@ -1,15 +1,12 @@
 import os
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 os.environ['GLOG_minloglevel'] = '3'
-import re
 import sys
-import numpy as np
 import essentia
 import essentia.standard as es
 from mutagen import File
-from mutagen.id3 import TCON, TIT3, COMM
 from multiprocessing import Pool
-from utils import get_vibe
+from utils import analyze_moods, tags_are_valid, write_audio_tags
 
 essentia.log.warningActive = False
 essentia.log.infoActive = False
@@ -25,9 +22,6 @@ REQUIRED_MODELS = [
     "mood_aggressive-discogs-effnet-1.pb",
     "mood_relaxed-discogs-effnet-1.pb",
 ]
-
-VALID_COMM_PATTERN = re.compile(r'^(PEAK|HARD|FLOOR|HYPNOTIC|LATE|DRIVE) \| P: \d+\.\d{2}$')
-VALID_TIT3_PATTERN = re.compile(r'^E: \d+\.\d{2}$')
 
 worker_models = {}
 
@@ -50,23 +44,10 @@ def init_worker():
         output="model/Softmax")
 
 
-def _tags_are_valid(audio):
-    if audio is None or audio.tags is None:
-        return False
-    comm = audio.tags.get("COMM::eng")
-    tit3 = audio.tags.get("TIT3")
-    if comm is None or tit3 is None:
-        return False
-    return (
-        VALID_COMM_PATTERN.match(str(comm.text[0]).strip()) and
-        VALID_TIT3_PATTERN.match(str(tit3.text[0]).strip())
-    )
-
-
 def repair_track(file_path):
     try:
         audio = File(file_path)
-        if _tags_are_valid(audio):
+        if tags_are_valid(audio):
             return {"filename": os.path.basename(file_path), "status": "skipped"}
 
         worker_models['loader'].configure(filename=file_path, sampleRate=16000)
@@ -77,24 +58,9 @@ def repair_track(file_path):
         current_genre = os.path.basename(os.path.dirname(file_path))
 
         activations = worker_models['embeddings'](audio_data)
-        party = float(np.mean(worker_models['mood_party'](activations), axis=0)[1])
-        aggressive = float(np.mean(worker_models['mood_aggressive'](activations), axis=0)[0])
-        relaxed = float(np.mean(worker_models['mood_relaxed'](activations), axis=0)[1])
-        vibe = get_vibe(party, aggressive, relaxed)
+        party, aggressive, relaxed, vibe = analyze_moods(worker_models, activations)
 
-        if audio is None:
-            return {"filename": os.path.basename(file_path), "status": "error", "error": "Not a supported audio file"}
-        if audio.tags is None:
-            audio.add_tags()
-
-        for key in list(audio.tags.keys()):
-            if key.startswith("TIT1") or key.startswith("TIT3") or key.startswith("COMM"):
-                del audio.tags[key]
-
-        audio.tags["TCON"] = TCON(encoding=3, text=[current_genre])
-        audio.tags["TIT3"] = TIT3(encoding=3, text=[f"E: {energy:.2f}"])
-        audio.tags["COMM::eng"] = COMM(encoding=3, lang='eng', desc='', text=[f"{vibe} | P: {party:.2f}"])
-        audio.save(v2_version=3)
+        write_audio_tags(file_path, current_genre, energy, vibe, party)
 
         return {"filename": os.path.basename(file_path), "status": "repaired", "vibe": vibe, "energy": energy}
     except Exception as e:

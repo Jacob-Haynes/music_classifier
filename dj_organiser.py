@@ -6,10 +6,9 @@ import shutil
 import numpy as np
 import essentia
 import essentia.standard as es
-from mutagen.id3 import TCON, COMM, TIT3
 from mutagen import File
 from multiprocessing import Pool
-from utils import get_vibe, convert_wav_to_aiff, download_with_progress
+from utils import analyze_moods, tags_are_valid, write_audio_tags, download_with_progress
 
 essentia.log.warningActive = False
 essentia.log.infoActive = False
@@ -19,6 +18,7 @@ LIBRARY_PATH = '/Users/jacobhaynes/Library/CloudStorage/GoogleDrive-you@example.
 DESTINATION_PATH = '/Users/jacobhaynes/Library/CloudStorage/GoogleDrive-you@example.com/My Drive/Music'
 MODELS_DIR = os.path.join(os.path.dirname(__file__), 'models')
 NUM_WORKERS = 10
+LOW_CONFIDENCE_THRESHOLD = 0.25
 
 MODEL_URLS = {
     "embeddings_pb": "https://essentia.upf.edu/models/feature-extractors/discogs-effnet/discogs-effnet-bs64-1.pb",
@@ -37,7 +37,7 @@ def init_worker():
         metadata = json.load(f)
     worker_models['labels'] = metadata['classes']
     worker_models['loader'] = es.MonoLoader(sampleRate=16000)
-    worker_models['extractor'] = es.MusicExtractor(lowlevelStats=['mean'], rhythmStats=['mean'], tonalStats=['mean'])
+    worker_models['extractor'] = es.MusicExtractor(lowlevelStats=['mean'], rhythmStats=['mean'])
     worker_models['embeddings'] = es.TensorflowPredictEffnetDiscogs(
         graphFilename=os.path.join(MODELS_DIR, "discogs-effnet-bs64-1.pb"), output="PartitionedCall:1")
     worker_models['genre'] = es.TensorflowPredict2D(
@@ -56,8 +56,11 @@ def init_worker():
 
 def analyze_track(file_path):
     filename = os.path.basename(file_path)
-    wav_to_delete = None
     try:
+        existing = File(file_path)
+        if tags_are_valid(existing):
+            return {"filename": filename, "status": "skipped"}
+
         worker_models['loader'].configure(filename=file_path, sampleRate=16000)
         audio = worker_models['loader']()
 
@@ -68,45 +71,23 @@ def analyze_track(file_path):
         activations = worker_models['embeddings'](audio)
 
         # Genre
-        genre_preds = worker_models['genre'](activations)
-        top_genre = worker_models['labels'][np.argmax(np.mean(genre_preds, axis=0))]
+        genre_preds = np.mean(worker_models['genre'](activations), axis=0)
+        genre_confidence = float(np.max(genre_preds))
+        top_genre = worker_models['labels'][int(np.argmax(genre_preds))]
         if "---" in top_genre:
             top_genre = top_genre.split("---")[-1]
 
-        # Mood — two-class softmax [non_X, X]; take index 1 for the positive probability
-        party = float(np.mean(worker_models['mood_party'](activations), axis=0)[1])
-        aggressive = float(np.mean(worker_models['mood_aggressive'](activations), axis=0)[0])
-        relaxed = float(np.mean(worker_models['mood_relaxed'](activations), axis=0)[1])
-        vibe = get_vibe(party, aggressive, relaxed)
+        party, aggressive, relaxed, vibe = analyze_moods(worker_models, activations)
 
-        current_file_path = file_path
-        if file_path.lower().endswith('.wav'):
-            converted = convert_wav_to_aiff(file_path)
-            if converted != file_path:
-                current_file_path = converted
-                filename = os.path.basename(converted)
-                wav_to_delete = file_path
+        current_file_path = write_audio_tags(file_path, top_genre, energy, vibe, party)
 
-        audio_file = File(current_file_path)
-        if audio_file is None:
-            return {"original_path": current_file_path, "filename": filename, "status": "error", "error": "Not a supported audio file"}
-
-        if audio_file.tags is None:
-            audio_file.add_tags()
-
-        for key in list(audio_file.tags.keys()):
-            if key.startswith("TIT1") or key.startswith("TIT3") or key.startswith("COMM"):
-                del audio_file.tags[key]
-
-        audio_file.tags["TCON"] = TCON(encoding=3, text=[top_genre])
-        audio_file.tags["TIT3"] = TIT3(encoding=3, text=[f"E: {energy:.2f}"])
-        audio_file.tags["COMM::eng"] = COMM(encoding=3, lang='eng', desc='', text=[f"{vibe} | P: {party:.2f}"])
-        audio_file.save(v2_version=3)
-
-        if wav_to_delete:
-            os.remove(wav_to_delete)
-
-        return {"original_path": current_file_path, "filename": filename, "genre": top_genre, "status": "success"}
+        return {
+            "original_path": current_file_path,
+            "filename": os.path.basename(current_file_path),
+            "genre": top_genre,
+            "genre_confidence": genre_confidence,
+            "status": "success",
+        }
     except Exception as e:
         return {"filename": filename, "status": "error", "error": str(e)}
 
@@ -144,13 +125,28 @@ if __name__ == "__main__":
     print(f"🚀 Found {total} tracks. Parallelizing across {NUM_WORKERS} cores...")
 
     move_queue = []
+    low_confidence = []
+    skipped = 0
     with Pool(processes=NUM_WORKERS, initializer=init_worker) as pool:
         for i, res in enumerate(pool.imap_unordered(analyze_track, all_tracks), 1):
             if res['status'] == "success":
                 print(f"[{i / total * 100:.1f}%] ({i}/{total}) ✅ {res['genre']} | {res['filename']}")
                 move_queue.append(res)
+                if res['genre_confidence'] < LOW_CONFIDENCE_THRESHOLD:
+                    low_confidence.append(res)
+            elif res['status'] == "skipped":
+                skipped += 1
+                print(f"[{i / total * 100:.1f}%] ({i}/{total}) ⏭️  Already tagged: {res['filename']}")
             else:
                 print(f"[{i / total * 100:.1f}%] ({i}/{total}) ❌ Failed: {res['filename']} - {res['error']}")
+
+    if skipped:
+        print(f"\n⏭️  Skipped {skipped} already-tagged tracks.")
+
+    if low_confidence:
+        print(f"\n⚠️  {len(low_confidence)} track(s) had low-confidence genre predictions — worth a manual check:")
+        for item in low_confidence:
+            print(f"   {item['genre']} ({item['genre_confidence']:.2f}) | {item['filename']}")
 
     if move_queue:
         choice = input(f"\nAnalysis complete. Move {len(move_queue)} files? (y/n): ")
