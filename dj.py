@@ -73,35 +73,46 @@ def _write(path, result, genre, dry_run):
     return target, warning
 
 
+def _error(path, step, e):
+    """Error result naming the step that failed, e.g. 'reading the file failed — TimeoutError: ...'."""
+    return {"status": "error", "path": path, "error": f"{step} failed — {type(e).__name__}: {e}"}
+
+
 def job_organise(task):
     path, dry_run = task
+    step = "reading the file"
     try:
         audio = tags.load(path)
         if tags.tags_are_valid(audio):
             return {"status": "skipped", "path": path, "genre": tags.read_genre(audio)}
+        step = "analysing the audio"
         result = analysis.analyze(path)
+        step = "writing tags"
         final, warning = _write(path, result, result['genre'], dry_run)
         return {**result, "status": "tagged", "path": final, "warning": warning}
     except Exception as e:
-        return {"status": "error", "path": path, "error": str(e)}
+        return _error(path, step, e)
 
 
 def job_retag(task):
     path, root, dry_run, only_invalid, legacy, genre_from_folder = task
+    step = "reading the file"
     try:
         audio = tags.load(path)
         if only_invalid and tags.tags_are_valid(audio) and not (legacy and tags.has_legacy_energy(audio)):
             return {"status": "skipped", "path": path}
+        step = "analysing the audio"
         result = analysis.analyze(path)
         # By default an existing genre is never overwritten: it may be a manual Rekordbox correction.
         # --genre-from-folder trusts the folder instead, for tracks fixed by moving them.
         existing = None if genre_from_folder else tags.read_genre(audio)
         genre = None if existing else library.genre_folder(path, root)
+        step = "writing tags"
         final, warning = _write(path, result, genre, dry_run)
         return {**result, "status": "tagged", "path": final, "warning": warning,
                 "genre": existing or genre or "(no genre)"}
     except Exception as e:
-        return {"status": "error", "path": path, "error": str(e)}
+        return _error(path, step, e)
 
 
 def run_pool(job, tasks, cfg):

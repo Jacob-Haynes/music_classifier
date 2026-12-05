@@ -4,11 +4,11 @@ Analyses electronic music with Essentia's Discogs-EffNet models, tags each track
 
 ## Setup
 
-macOS, Python 3.11+.
+macOS, Python 3.11–3.14 (`.python-version` pins 3.14; essentia-tensorflow has no builds for newer Pythons yet).
 
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+uv venv && source .venv/bin/activate
+uv pip install -r requirements.txt
 cp config.example.toml config.toml   # then set your inbox and library folders
 ```
 
@@ -62,5 +62,5 @@ Energy = 1 + 9 × average of (party, aggressive, 1 − relaxed).
 ## Tests
 
 ```bash
-pip install pytest && python -m pytest
+uv pip install pytest && python -m pytest
 ```

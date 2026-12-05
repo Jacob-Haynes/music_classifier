@@ -85,6 +85,18 @@ def test_retag_keeps_existing_genre_and_fills_missing_one_from_folder(tmp_path, 
     assert str(File(corrected).tags["TCON"]) == "Techno"
 
 
+def test_errors_say_which_step_failed(track, tmp_path, monkeypatch):
+    missing = str(tmp_path / "gone.mp3")
+    error = dj.job_organise((missing, False))["error"]
+    assert error.startswith("reading the file failed — ") and "No such file" in error
+
+    def broken(path):
+        raise TimeoutError("[Errno 60] Operation timed out")
+    monkeypatch.setattr(analysis, "analyze", broken)
+    res = dj.job_retag((track("tone.mp3"), str(tmp_path), False, False, False, False))
+    assert res["error"] == "analysing the audio failed — TimeoutError: [Errno 60] Operation timed out"
+
+
 def test_repair_skips_tagged_tracks_unless_legacy(track, monkeypatch):
     path = track("tone.mp3")
     audio = File(path)
