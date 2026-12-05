@@ -1,0 +1,12 @@
+# Copy this file to config.toml (which git ignores) and set your own folders.
+
+# New, unsorted tracks. `organise` analyses these and moves them into the library.
+inbox = "~/Music/To sort"
+
+# Your sorted library, one folder per genre. Used by every command.
+library = "~/Music/Library"
+
+# Optional:
+# workers = 8              # parallel processes (default: number of CPU cores)
+# electronic_only = true  # file tracks under Electronic styles only (false: all 400 Discogs styles)
+# low_confidence = 0.25    # genre predictions below this are listed for a manual check

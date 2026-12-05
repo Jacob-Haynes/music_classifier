@@ -1,121 +1,66 @@
-# Music Classifier & DJ Organizer
+# Music Classifier & DJ Organiser
 
-An AI-powered music organization toolset designed for DJs. This project uses machine learning models (Essentia & TensorFlow) to automatically analyze, tag, and organize your music library based on genre, energy, and danceability.
+Analyses electronic music with Essentia's Discogs-EffNet models, tags each track with a genre, an energy level (1–10) and a vibe, and files it into genre folders. Built around Rekordbox.
 
-## Features
+## Setup
 
-- **Automated Genre Classification:** Uses the `discogs-effnet` model to predict genres from the Discogs-400 dataset.
-- **Vibe Analysis:** Uses ML mood models (party, aggressive, relaxed) to categorize tracks into vibes (PEAK, HARD, FLOOR, HYPNOTIC, LATE, DRIVE).
-- **Auto-Tagging:** Writes analysis results directly to file metadata (ID3 tags) including Genre, Subtitle, and Comments.
-- **Library Organization:** Automatically sorts files into genre-based folders.
-- **Parallel Processing:** Utilizes multiple CPU cores for fast analysis of large music libraries.
+macOS, Python 3.11+.
 
-## Scripts
-
-### 1. `dj_organiser.py`
-The primary tool for scanning an unsorted library, predicting genres, tagging files, and optionally moving them into organized folders.
-- **Workflow:** Scan -> Skip already-tagged -> Analyze -> Tag -> Confirm Move.
-- Tracks already carrying a valid `TIT3`/`COMM` pair from a previous run are skipped automatically, so re-running on a growing folder doesn't reprocess everything from scratch.
-- Any track whose genre prediction confidence falls below `LOW_CONFIDENCE_THRESHOLD` (default `0.25`) is called out in a summary at the end of the run, so you can manually double-check where it got filed.
-- **Tags Updated:**
-  - `TCON` (Genre): Predicted sub-genre.
-  - `TIT3` (Subtitle): Energy score (`E: x.x`).
-  - `COMM` (Comment): Vibe label and party score (`PEAK | P: x.xx`).
-
-### 2. `tag_only.py`
-For updating tags on an already organized library without moving files. Uses the existing parent folder name as the genre rather than running AI inference.
-- **Workflow:** Scan -> Analyze -> Tag.
-- **Tags Updated:**
-  - `TCON` (Genre): Parent folder name.
-  - `TIT3` (Subtitle): Energy score (`E: x.xx`).
-  - `COMM` (Comment): Vibe label and party score (`PEAK | P: x.xx`).
-
-### 4. `utils.py`
-Shared helpers used by all scripts: `get_vibe()`, `tags_are_valid()`, `analyze_moods()`, `write_audio_tags()`, `sanitize_folder_name()`, `read_genre_tag()`, `convert_wav_to_aiff()`, and `download_with_progress()`. Not run directly.
-
-### 3. `tag_repair.py`
-Scans an already organized library and re-tags only tracks whose comment tag doesn't match the expected `VIBE | D: x.xx` format. Useful for fixing tracks tagged by an older version of the scripts without re-processing everything.
-- **Workflow:** Scan -> Check tag format -> Re-tag if malformed.
-- **Tags Updated:** Same as `tag_only.py`, only on tracks that need it.
-
-### 5. `resort_by_tag.py`
-For when you've manually corrected a genre in Rekordbox (which writes back to the file's `TCON` tag) and just want the folder to match — no AI, no re-classification, no audio analysis at all. Reads each track's current genre tag directly and moves it into the matching folder if it's not already there.
-- **Workflow:** Scan -> Read `TCON` tag -> Compare to current folder -> Confirm Move.
-- Tracks with no genre tag are listed separately and left alone.
-
-## Installation
-
-1. **Clone the repository:**
-   ```bash
-   git clone <repository-url>
-   cd music-classifier
-   ```
-
-2. **Set up a virtual environment (recommended):**
-   ```bash
-   python3 -m venv .venv
-   source .venv/bin/activate
-   ```
-
-3. **Install dependencies:**
-   *Note: Essentia with TensorFlow support is required.*
-   ```bash
-   pip install numpy mutagen essentia-tensorflow
-   ```
-
-4. **Models:**
-   `dj_organiser.py` automatically downloads the required models (~300 MB) to a `models/` directory alongside the script on first run, with progress output. `tag_only.py`, `tag_repair.py`, and `utils.py` use only Essentia's built-in feature extractor and require no model downloads.
-
-## Configuration
-
-Each script has a `LIBRARY_PATH` variable at the top — update it to point to your music library before running:
-
-```python
-LIBRARY_PATH = '/path/to/your/music'
-```
-
-`dj_organiser.py` also has a `DESTINATION_PATH` for where organized files should be moved. You can also adjust `NUM_WORKERS` to match your CPU core count.
-
-## Usage
-
-### Organize a new batch of tracks (analyze, tag, and move)
 ```bash
-python dj_organiser.py
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp config.example.toml config.toml   # then set your inbox and library folders
 ```
 
-### Re-tag an already organized library (no moving)
-```bash
-python tag_only.py
-```
+The models (~25 MB) download to `models/` on first run.
 
-### Fix tracks with malformed tags only
-```bash
-python tag_repair.py
-```
+## Commands
 
-### Move tracks whose folder no longer matches their (manually-edited) genre tag
-```bash
-python resort_by_tag.py
-```
-
-## How It Works
-
-1. **Audio Loading:** Tracks are resampled to 16kHz (mono) as required by the Effnet models.
-2. **Feature Extraction:** Essentia's `MusicExtractor` calculates low-level and rhythmic features.
-3. **Inference (`dj_organiser.py` only):**
-   - Audio is passed through the `discogs-effnet` feature extractor to get embeddings.
-   - Embeddings are fed into a classification head to predict genres.
-4. **Vibe Logic:** Derived from three ML mood classifiers (party, aggressive, relaxed), each returning a 0–1 probability using the same EffNet embeddings already computed for genre — no extra audio processing:
-
-| Vibe | Mood Profile |
+| Command | What it does |
 |---|---|
-| PEAK | Party high (> 0.6) + Aggressive high (> 0.5) |
-| HARD | Aggressive high (> 0.5), party ≤ 0.6 (anything not already PEAK) |
-| FLOOR | Party high (> 0.6) + Aggressive low |
-| HYPNOTIC | Relaxed high (> 0.5) + Party moderate (> 0.3) |
-| LATE | Relaxed high (> 0.5) + Party low |
-| DRIVE | Everything moderate (default) |
+| `python dj.py organise` | Analyses new tracks in the inbox, tags them, then moves them into `library/<genre>/` after you confirm. |
+| `python dj.py tag` | Re-analyses the whole library and rewrites energy and vibe. |
+| `python dj.py repair` | Same as `tag`, but only for tracks missing this tool's tags. `--legacy` also upgrades the old `E: 0.12` energy format. |
+| `python dj.py resort` | Moves tracks whose genre tag no longer matches their folder, e.g. after fixing a genre in Rekordbox. No analysis. |
 
-## Rekordbox Integration
+- Add `--dry-run` to any command to see what it would do without changing anything.
+- `tag` and `repair` never change a genre that's already set. A track with no genre gets its genre folder's name. Add `--genre-from-folder` if you fix genres by moving files instead: the folder name then always wins.
+- The old script names (`dj_organiser.py`, `tag_only.py`, `tag_repair.py`, `resort_by_tag.py`) still work.
 
-After running any script, select the updated tracks in Rekordbox, right-click, and choose **"Reload Tags"** to import the AI-generated Genre, Energy, and Vibe comments into your collection.
+After tagging, select the tracks in Rekordbox and choose **Reload Tags**.
+
+## Tags
+
+| Tag | Example |
+|---|---|
+| Genre (`TCON`) | `Drum n Bass`, the best-matching Discogs electronic style. Set `electronic_only = false` to allow all 400 styles. |
+| Subtitle (`TIT3`) | `E: 7`, energy from 1 to 10 |
+| Comment (`COMM`) | `PEAK \| P: 0.82`, vibe and party score |
+
+Only these three tags are written. Everything else on the file is left alone, including ratings, artwork, key, grouping and other apps' data. If you already had text in the comment or subtitle, it's kept after ours: `PEAK | P: 0.82 | your note`.
+
+Vibe and energy come from three mood models (party, aggressive, relaxed):
+
+| Vibe | When |
+|---|---|
+| PEAK | party > 0.6 and aggressive > 0.5 |
+| HARD | aggressive > 0.5 |
+| FLOOR | party > 0.6 |
+| HYPNOTIC | relaxed > 0.5 and party > 0.3 |
+| LATE | relaxed > 0.5 |
+| DRIVE | anything else |
+
+Energy = 1 + 9 × average of (party, aggressive, 1 − relaxed).
+
+## Safety
+
+- A move never overwrites a file: a name clash becomes `Track (2).mp3`.
+- Every move is logged to `logs/moves-<date>.csv`. Moving files breaks Rekordbox's link to them, so use the log to relocate tracks in Rekordbox.
+- A WAV is converted to AIFF next to it, with its tags, because Rekordbox handles AIFF tags better. The WAV then goes to the Trash. A WAV is left as it is if an AIFF with the same name already exists.
+- Analysis results are cached in `cache/`, keyed on the audio itself, so re-runs, renames and dry runs are cheap.
+
+## Tests
+
+```bash
+pip install pytest && python -m pytest
+```

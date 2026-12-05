@@ -12,3 +12,7 @@ __pycache__/
 
 # Project Specific
 models/
+cache/
+logs/
+config.toml
+.pytest_cache/

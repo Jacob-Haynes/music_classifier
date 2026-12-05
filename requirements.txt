@@ -1,0 +1,4 @@
+essentia-tensorflow>=2.1b6.dev1389
+mutagen>=1.47
+numpy
+Send2Trash>=1.8
